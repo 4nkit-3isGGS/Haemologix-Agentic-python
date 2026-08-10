@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from haemologix_agentic.agents.db_utils import log_decision, new_id, publish_event
 from haemologix_agentic.agents.state import DonorCandidate, GraphState
-from haemologix_agentic.db.models import AlertResponse, DonorRegistration, DonorResponseHistory
+from haemologix_agentic.db.models import AlertResponse, Donor, DonorProfile, DonorResponseHistory
 from haemologix_agentic.db.session import get_session
 from haemologix_agentic.domain.compatibility import compatible_donors
 from haemologix_agentic.domain.eligibility import DonorEligibilityInput, check_eligibility
@@ -41,17 +41,25 @@ def _donor_history(session, donor_id: str) -> tuple[int, int, float | None]:
 
 def _find_eligible_candidates(session, state: GraphState) -> list[DonorCandidate]:
     compatible_types = compatible_donors(state["blood_type"])
-    stmt = select(DonorRegistration).where(
-        DonorRegistration.status == "APPROVED",
-        DonorRegistration.bloodGroup.in_(compatible_types),
-        DonorRegistration.availableForEmergency.is_(True),
+    stmt = select(Donor, DonorProfile).outerjoin(
+        DonorProfile, DonorProfile.donorId == Donor.id
+    ).where(
+        Donor.status == "APPROVED",
+        Donor.bloodGroup.in_(compatible_types),
+        Donor.isAvailable.is_(True),
     )
-    donors = session.execute(stmt).scalars().all()
+    rows = session.execute(stmt).all()
 
     now = dt.datetime.utcnow()
     hour = now.hour
     candidates: list[DonorCandidate] = []
-    for donor in donors:
+    for donor, profile in rows:
+        # No profile yet, or medical screening not filled in: "not yet screened"
+        # is not the same as "passed", so these donors can never be eligible.
+        if profile is None or profile.hemoglobin is None or not all(
+            [profile.hivTest, profile.hepatitisBTest, profile.hepatitisCTest, profile.syphilisTest, profile.malariaTest]
+        ):
+            continue
         if donor.latitude is None or donor.longitude is None:
             continue
         try:
@@ -68,14 +76,14 @@ def _find_eligible_candidates(session, state: GraphState) -> list[DonorCandidate
                 date_of_birth=donor.dateOfBirth.date(),
                 weight_kg=float(donor.weight),
                 gender=donor.gender,
-                last_donation=donor.lastDonation.date() if donor.lastDonation else None,
-                never_donated=donor.neverDonated,
-                hemoglobin_g_dl=float(donor.hemoglobin),
-                hiv_test=donor.hivTest,
-                hepatitis_b_test=donor.hepatitisBTest,
-                hepatitis_c_test=donor.hepatitisCTest,
-                syphilis_test=donor.syphilisTest,
-                malaria_test=donor.malariaTest,
+                last_donation=donor.lastDonationDate.date() if donor.lastDonationDate else None,
+                never_donated=not donor.hasDonatedBefore,
+                hemoglobin_g_dl=float(profile.hemoglobin),
+                hiv_test=profile.hivTest,
+                hepatitis_b_test=profile.hepatitisBTest,
+                hepatitis_c_test=profile.hepatitisCTest,
+                syphilis_test=profile.syphilisTest,
+                malaria_test=profile.malariaTest,
                 now=now.date(),
             )
         )
@@ -83,7 +91,7 @@ def _find_eligible_candidates(session, state: GraphState) -> list[DonorCandidate
             continue
 
         total, accepted, avg_response = _donor_history(session, donor.id)
-        days_since_last = (now.date() - donor.lastDonation.date()).days if donor.lastDonation else None
+        days_since_last = (now.date() - donor.lastDonationDate.date()).days if donor.lastDonationDate else None
 
         score = donor_composite_score(
             distance_km=distance,
@@ -94,10 +102,10 @@ def _find_eligible_candidates(session, state: GraphState) -> list[DonorCandidate
             avg_response_time_minutes=avg_response,
             hour_24=hour,
             urgency=state["urgency"],
-            hemoglobin_g_dl=float(donor.hemoglobin),
+            hemoglobin_g_dl=float(profile.hemoglobin),
             bmi=float(donor.bmi),
-            recent_vaccinations=donor.recentVaccinations,
-            on_medications=bool(donor.medications and donor.medications.strip()),
+            recent_vaccinations=bool(profile.recentVaccinations),
+            on_medications=bool(profile.medications and profile.medications.strip()),
         )
         candidates.append(
             DonorCandidate(

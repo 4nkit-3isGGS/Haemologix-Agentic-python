@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from haemologix_agentic.agents.db_utils import new_id
 from haemologix_agentic.config import settings
-from haemologix_agentic.db.models import Alert, DonorRegistration, HospitalRegistration, InventoryUnit
+from haemologix_agentic.db.models import Alert, Donor, DonorProfile, HospitalRegistration, InventoryUnit
 from haemologix_agentic.db.session import get_session
 
 # Bengaluru-area coordinates so distances are realistic and within typical search radii.
@@ -122,23 +122,36 @@ def seed() -> dict[str, str]:
         donor_blood_groups = ["O-", "O+", "A+", "B+", "AB+", "O+"]
         donor_ids = []
         for i, (offset_km, blood_group) in enumerate(zip(DONOR_OFFSETS_KM, donor_blood_groups)):
-            donor = DonorRegistration(
+            donor = Donor(
                 id=new_id(),
-                firstName=f"{settings.demo_name_prefix}Donor{i}",
-                lastName="Test",
+                name=f"{settings.demo_name_prefix}Donor{i} Test",
                 email=f"donor{i}@{settings.demo_email_domain}",
                 phone=f"88888800{i:02d}",
                 dateOfBirth=now.replace(year=now.year - 28),
                 gender="male" if i % 2 == 0 else "female",
                 address="Demo Address",
-                emergencyContact="Demo Contact",
-                emergencyPhone="7777700000",
+                city="Bengaluru",
+                state="Karnataka",
+                pincode="560001",
                 weight="65",
                 height="170",
                 bmi="22.5",
-                lastDonation=now - dt.timedelta(days=150),
+                lastDonationDate=now - dt.timedelta(days=150),
+                hasDonatedBefore=True,
+                bloodGroup=blood_group,
+                status="APPROVED",
+                latitude=str(_offset_coord(REQUESTING_HOSPITAL_LAT, offset_km)),
+                longitude=str(_offset_coord(REQUESTING_HOSPITAL_LON, offset_km)),
+                isAvailable=True,
+            )
+            session.add(donor)
+            session.flush()
+            profile = DonorProfile(
+                id=new_id(),
+                donorId=donor.id,
+                emergencyContact="Demo Contact",
+                emergencyPhone="7777700000",
                 donationCount="3",
-                neverDonated=False,
                 recentVaccinations=False,
                 hivTest="NEGATIVE",
                 hepatitisBTest="NEGATIVE",
@@ -146,18 +159,13 @@ def seed() -> dict[str, str]:
                 syphilisTest="NEGATIVE",
                 malariaTest="NEGATIVE",
                 hemoglobin="14.2",
-                bloodGroup=blood_group,
                 plateletCount="250000",
                 wbcCount="6000",
                 dataProcessingConsent=True,
                 medicalScreeningConsent=True,
                 termsAccepted=True,
-                status="APPROVED",
-                latitude=str(_offset_coord(REQUESTING_HOSPITAL_LAT, offset_km)),
-                longitude=str(_offset_coord(REQUESTING_HOSPITAL_LON, offset_km)),
-                availableForEmergency=True,
             )
-            session.add(donor)
+            session.add(profile)
             donor_ids.append(donor.id)
 
         inventory_unit = InventoryUnit(

@@ -16,7 +16,7 @@ from sqlalchemy import select
 from haemologix_agentic.agents.db_utils import log_decision
 from haemologix_agentic.agents.state import GraphState
 from haemologix_agentic.config import settings
-from haemologix_agentic.db.models import DonorRegistration, DonorResponseHistory
+from haemologix_agentic.db.models import Donor, DonorProfile, DonorResponseHistory
 from haemologix_agentic.db.session import get_session
 from haemologix_agentic.domain.scoring import match_composite_score
 from haemologix_agentic.llm.client import call_llm_json
@@ -32,9 +32,12 @@ def _build_candidates(session, alert_id: str, accepted_donor_ids: list[str]) -> 
             .where(DonorResponseHistory.donorId == donor_id, DonorResponseHistory.requestId == alert_id)
             .order_by(DonorResponseHistory.createdAt.desc())
         ).scalars().first()
-        donor = session.get(DonorRegistration, donor_id)
+        donor = session.get(Donor, donor_id)
         if history_row is None or donor is None or history_row.distance is None:
             continue
+        profile = session.execute(
+            select(DonorProfile).where(DonorProfile.donorId == donor_id)
+        ).scalars().first()
 
         all_history = session.execute(
             select(DonorResponseHistory).where(DonorResponseHistory.donorId == donor_id)
@@ -46,7 +49,7 @@ def _build_candidates(session, alert_id: str, accepted_donor_ids: list[str]) -> 
         score, eta_minutes = match_composite_score(
             distance_km=history_row.distance,
             historical_completion_rate=completion_rate,
-            hemoglobin_g_dl=float(donor.hemoglobin) if donor.hemoglobin else None,
+            hemoglobin_g_dl=float(profile.hemoglobin) if profile and profile.hemoglobin else None,
             gender=donor.gender,
         )
         candidates.append(

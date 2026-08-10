@@ -20,7 +20,8 @@ from haemologix_agentic.db.models import (
     AgentEvent,
     Alert,
     AlertResponse,
-    DonorRegistration,
+    Donor,
+    DonorProfile,
     DonorResponseHistory,
     HospitalRegistration,
     InventoryUnit,
@@ -41,8 +42,8 @@ def cleanup() -> dict[str, int]:
         demo_hospital_ids = [h.id for h in demo_hospitals]
 
         demo_donors = session.execute(
-            select(DonorRegistration).where(
-                DonorRegistration.email.like(f"%@{settings.demo_email_domain}")
+            select(Donor).where(
+                Donor.email.like(f"%@{settings.demo_email_domain}")
             )
         ).scalars().all()
         demo_donor_ids = [d.id for d in demo_donors]
@@ -73,6 +74,9 @@ def cleanup() -> dict[str, int]:
             counts["AlertResponse_by_donor"] = session.query(AlertResponse).filter(
                 AlertResponse.donorId.in_(demo_donor_ids)
             ).delete(synchronize_session=False)
+            counts["DonorProfile"] = session.query(DonorProfile).filter(
+                DonorProfile.donorId.in_(demo_donor_ids)
+            ).delete(synchronize_session=False)
 
         if demo_hospital_ids:
             counts["TransportRequest"] = session.query(TransportRequest).filter(
@@ -91,8 +95,8 @@ def cleanup() -> dict[str, int]:
             synchronize_session=False
         ) if demo_hospital_ids else 0
 
-        counts["DonorRegistration"] = session.query(DonorRegistration).filter(
-            DonorRegistration.email.like(f"%@{settings.demo_email_domain}")
+        counts["Donor"] = session.query(Donor).filter(
+            Donor.email.like(f"%@{settings.demo_email_domain}")
         ).delete(synchronize_session=False)
 
         counts["HospitalRegistration"] = session.query(HospitalRegistration).filter(

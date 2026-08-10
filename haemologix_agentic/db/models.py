@@ -11,55 +11,91 @@ import datetime as dt
 
 from sqlalchemy import Boolean, Column, DateTime, Double, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, relationship
 
 
 class Base(DeclarativeBase):
     pass
 
 
-class DonorRegistration(Base):
-    __tablename__ = "DonorRegistration"
+class Donor(Base):
+    """The onboarding record. Split from the old single `DonorRegistration` table:
+    everything asked at signup lives here, everything asked later lives on `profile`.
+    """
+
+    __tablename__ = "Donor"
 
     id = Column(Text, primary_key=True)
-    firstName = Column(Text, nullable=False)
-    lastName = Column(Text, nullable=False)
-    email = Column(Text, nullable=False)
+    name = Column(Text, nullable=False)
     phone = Column(Text, nullable=False)
-    dateOfBirth = Column(DateTime, nullable=False)
-    gender = Column(Text, nullable=False)
+    email = Column(Text, nullable=False)
     address = Column(Text, nullable=False)
-    emergencyContact = Column(Text, nullable=False)
-    emergencyPhone = Column(Text, nullable=False)
+    city = Column(Text, nullable=False)
+    state = Column(Text, nullable=False)
+    pincode = Column(Text, nullable=False)
+    dateOfBirth = Column(DateTime, nullable=False)
     weight = Column(Text, nullable=False)
     height = Column(Text, nullable=False)
     bmi = Column(Text, nullable=False)
-    lastDonation = Column(DateTime, nullable=True)
-    donationCount = Column(Text, nullable=True)
-    neverDonated = Column(Boolean, nullable=False, default=False)
-    recentVaccinations = Column(Boolean, nullable=False, default=False)
-    vaccinationDetails = Column(Text, nullable=True)
-    medicalConditions = Column(Text, nullable=True)
-    medications = Column(Text, nullable=True)
-    hivTest = Column(Text, nullable=False)
-    hepatitisBTest = Column(Text, nullable=False)
-    hepatitisCTest = Column(Text, nullable=False)
-    syphilisTest = Column(Text, nullable=False)
-    malariaTest = Column(Text, nullable=False)
-    hemoglobin = Column(Text, nullable=False)
-    bloodGroup = Column(Text, nullable=False)
-    plateletCount = Column(Text, nullable=False)
-    wbcCount = Column(Text, nullable=False)
-    dataProcessingConsent = Column(Boolean, nullable=False, default=False)
-    medicalScreeningConsent = Column(Boolean, nullable=False, default=False)
-    termsAccepted = Column(Boolean, nullable=False, default=False)
+    hasDonatedBefore = Column(Boolean, nullable=False, default=False)
+    lastDonationDate = Column(DateTime, nullable=True)
+    diseases = Column(Text, nullable=True)
+    clerkUserId = Column(Text, nullable=True)
+    password = Column(Text, nullable=True)
     status = Column(String(8), nullable=False, default="PENDING")
     createdAt = Column(DateTime, nullable=False, default=dt.datetime.utcnow)
     updatedAt = Column(DateTime, nullable=False, default=dt.datetime.utcnow)
+    bloodGroup = Column(Text, nullable=False)
+    gender = Column(Text, nullable=False)
+    isAvailable = Column(Boolean, nullable=False, default=True)
     latitude = Column(Text, nullable=True)
     longitude = Column(Text, nullable=True)
     verificationAttempts = Column(Integer, nullable=False, default=0)
-    availableForEmergency = Column(Boolean, nullable=False, default=True)
+    suspendedUntil = Column(DateTime, nullable=True)
+    lastVerificationAt = Column(DateTime, nullable=True)
+
+    profile = relationship("DonorProfile", back_populates="donor", uselist=False)
+
+
+class DonorProfile(Base):
+    """Detail gathered after onboarding, a section at a time. Every column is
+    nullable by design; absence means "not yet screened", never "passed".
+    """
+
+    __tablename__ = "DonorProfile"
+
+    id = Column(Text, primary_key=True)
+    donorId = Column(Text, ForeignKey("Donor.id"), nullable=False, unique=True)
+
+    emergencyContact = Column(Text, nullable=True)
+    emergencyPhone = Column(Text, nullable=True)
+    medications = Column(Text, nullable=True)
+    recentVaccinations = Column(Boolean, nullable=True)
+    vaccinationDetails = Column(Text, nullable=True)
+    donationCount = Column(Text, nullable=True)
+
+    hivTest = Column(Text, nullable=True)
+    hepatitisBTest = Column(Text, nullable=True)
+    hepatitisCTest = Column(Text, nullable=True)
+    syphilisTest = Column(Text, nullable=True)
+    malariaTest = Column(Text, nullable=True)
+
+    hemoglobin = Column(Text, nullable=True)
+    plateletCount = Column(Text, nullable=True)
+    wbcCount = Column(Text, nullable=True)
+
+    bloodTestReport = Column(Text, nullable=True)
+    idProof = Column(Text, nullable=True)
+    medicalCertificate = Column(Text, nullable=True)
+
+    dataProcessingConsent = Column(Boolean, nullable=False, default=False)
+    medicalScreeningConsent = Column(Boolean, nullable=False, default=False)
+    termsAccepted = Column(Boolean, nullable=False, default=False)
+
+    createdAt = Column(DateTime, nullable=False, default=dt.datetime.utcnow)
+    updatedAt = Column(DateTime, nullable=False, default=dt.datetime.utcnow)
+
+    donor = relationship("Donor", back_populates="profile")
 
 
 class HospitalRegistration(Base):
@@ -67,8 +103,10 @@ class HospitalRegistration(Base):
 
     id = Column(Text, primary_key=True)
     bloodBankLicense = Column(Text, nullable=False)
+    licenseExpiryDate = Column(DateTime, nullable=True)
     sbtcNoc = Column(Boolean, nullable=False)
     nocNumber = Column(Text, nullable=False)
+    nocExpiryDate = Column(DateTime, nullable=True)
     nbtcCompliance = Column(Boolean, nullable=False)
     nacoCompliance = Column(Boolean, nullable=False)
     hospitalName = Column(Text, nullable=False)
@@ -91,6 +129,9 @@ class HospitalRegistration(Base):
     responseTimeMinutes = Column(Text, nullable=False)
     dataHandlingCommitment = Column(Boolean, nullable=False)
     confidentialityAgreement = Column(Boolean, nullable=False)
+    bloodBankLicenseDoc = Column(Text, nullable=True)
+    hospitalRegistrationCert = Column(Text, nullable=True)
+    authorizedRepIdProof = Column(Text, nullable=True)
     contactDetails24x7 = Column(Text, nullable=False)
     mouAcceptance = Column(Boolean, nullable=False)
     repName = Column(Text, nullable=False)
@@ -107,6 +148,8 @@ class HospitalRegistration(Base):
     latitude = Column(Text, nullable=True)
     longitude = Column(Text, nullable=True)
     verificationAttempts = Column(Integer, nullable=False, default=0)
+    suspendedUntil = Column(DateTime, nullable=True)
+    lastVerificationAt = Column(DateTime, nullable=True)
 
 
 class Alert(Base):
