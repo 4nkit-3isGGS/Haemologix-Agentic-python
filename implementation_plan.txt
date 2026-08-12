@@ -1,0 +1,148 @@
+================================================================================
+REAL DONOR RESPONSE PIPELINE - ARCHITECTURE PLAN V2
+================================================================================
+
+This plan supersedes implementation_plan1 and is strictly grounded in the codebase 
+inspection of graph.py, donor_agent.py, coordinator_agent.py, 
+simulate_donor_responses.py, models.py, config.py, api.py, and the seed/test suite.
+
+--------------------------------------------------------------------------------
+1. CORRECTIONS FROM IMPLEMENTATION PLAN V1
+--------------------------------------------------------------------------------
+
+Issue 1: Invented status 'ACCEPTED' for AlertResponse.status
+  - Schema Truth: AlertResponse.status is String(9). The existing stub writes 
+    'CONFIRMED' (9 chars) or 'DECLINED' (8 chars).
+  - Fix in v2: Use exact schema values: 'CONFIRMED' / 'DECLINED'.
+
+Issue 2: Proposed status 'EXPIRED_FULFILLED' for late responses
+  - Schema Truth: Column width is varchar(9). Writing 18 characters causes a 
+    Postgres DB truncation error.
+  - Fix in v2: Leave AlertResponse as-is if no longer PENDING; record in 
+    DonorResponseHistory.
+
+Issue 3: Assumed coordinator writes Alert.status, Alert.fulfilledAt, Alert.selectedDonorId
+  - Schema Truth: Alert table has no fulfilledAt or selectedDonorId columns. 
+    Resolution state lives in WorkflowState (owned by finalize).
+  - Fix in v2: Check and update WorkflowState.status instead of Alert.
+
+Issue 4: Implicit graph routing edits
+  - Schema Truth: compiled_graph is imported and tested directly by 
+    test_integration_graph.py. Structural graph changes risk breaking 
+    integration tests.
+  - Fix in v2: Keep compiled_graph structurally untouched. Replace stub node 
+    with collect_donor_responses_node.
+
+--------------------------------------------------------------------------------
+2. PROPOSED ARCHITECTURE (V2)
+--------------------------------------------------------------------------------
+
+2.1 Governing Principle
+  compiled_graph stays structurally untouched. Everything new lives alongside 
+  the graph, reusing its node functions directly rather than modifying them.
+
+2.2 Component Overview
+
+  compiled_graph (UNCHANGED):
+    START -> hospital_agent -> donor_agent
+    donor_agent -> collect_donor_responses (Drop-in replacement for simulate_donor_responses)
+    donor_agent -> inventory_agent         (Dual-sourcing branch, unchanged)
+    collect_donor_responses -> coordinator_agent
+    coordinator_agent -> finalize | inventory_agent
+    inventory_agent -> finalize
+    finalize -> END
+
+  NEW (External to graph execution flow):
+    [Signed Link] --donor taps--> GET /responses/respond 
+                                   |
+                                   |-- (1) Updates DB rows atomically (conditional UPDATE)
+                                   |
+                                   |-- (2) Triggers resolve_alert(alert_id) when:
+                                           - Every notified donor has responded, OR
+                                           - COORDINATOR_TIMEOUT_SECONDS elapsed
+                                   |
+    resolve_alert() executes:
+      coordinator_agent_node -> (inventory_agent_node) -> finalize_node
+      (Guarded by WorkflowState check so it only ever runs once per alert)
+
+--------------------------------------------------------------------------------
+3. DETAILED COMPONENT BREAKDOWN
+--------------------------------------------------------------------------------
+
+Component 1: collect_donor_responses_node
+  - Replaces simulate_donor_responses_node with the exact same input/output 
+    contract (accepted_donor_ids, log).
+  - Reads real DonorResponseHistory.status rows for notified donors instead of 
+    random.random() < acceptance_rate.
+  - coordinator_agent downstream remains 100% untouched.
+
+Component 2: Inbound Response Endpoint (/responses/respond)
+  - Signed HMAC-SHA256 token containing alert_id, donor_id, action, exp.
+  - Executes single atomic transaction with conditional UPDATE statements checked 
+    by rowcount (prevents double-tap race conditions):
+      
+      UPDATE "DonorResponseHistory"
+      SET status = :new_status, respondedAt = :now, responseTime = :mins, confirmed = :accepted
+      WHERE donorId = :donor_id AND requestId = :alert_id AND status = 'notified';
+
+      UPDATE "AlertResponse"
+      SET status = :new_status, confirmed = :accepted
+      WHERE donorId = :donor_id AND alertId = :alert_id AND status = 'PENDING';
+
+  - Uses exact schema casing:
+      * DonorResponseHistory.status: 'accepted' / 'declined'
+      * AlertResponse.status: 'CONFIRMED' / 'DECLINED'
+
+Component 3: Resolution Trigger (resolve_alert)
+  - Function resolve_alert(alert_id) invoked from two places:
+      1. The response endpoint (when last notified donor answers).
+      2. A delayed check scheduled at notify time for COORDINATOR_TIMEOUT_SECONDS later.
+  - Both call sites check WorkflowState.status for that requestId. If already 
+    terminal, execution is a no-op (idempotent).
+
+--------------------------------------------------------------------------------
+4. EDGE CASE MATRIX (SCHEMA-GROUNDED)
+--------------------------------------------------------------------------------
+
+1. Valid first response:
+   - Condition: DonorResponseHistory.status == 'notified'
+   - DB Action: Both rows updated in single transaction
+   - Response Code: 200 OK
+
+2. Double response:
+   - Condition: Conditional UPDATE affects 0 rows
+   - DB Action: No write
+   - Response Code: 409 Conflict
+
+3. Late / already resolved:
+   - Condition: WorkflowState.status is already terminal
+   - DB Action: Recorded in DonorResponseHistory for analytics; AlertResponse untouched
+   - Response Code: 200 OK (Informational)
+
+4. Invalid / tampered token:
+   - Condition: HMAC verify or exp fails
+   - DB Action: No write
+   - Response Code: 400 Bad Request
+
+5. Unknown alert/donor pair:
+   - Condition: No matching row in DB
+   - DB Action: No write
+   - Response Code: 404 Not Found
+
+--------------------------------------------------------------------------------
+5. TEST SUITE PLAN
+--------------------------------------------------------------------------------
+
+1. test_llm_fallback.py: Untouched code paths, zero risk.
+2. test_integration_graph.py: Passes unchanged. Returns empty accepted_donor_ids 
+   when no responses exist at invoke time, cleanly falling through to inventory fallback.
+3. test_donor_response_endpoint.py [NEW]:
+   - Double response (409)
+   - Late response after WorkflowState resolution (200 informational)
+   - Invalid / expired token (400)
+   - Unknown alert/donor pair (404)
+   - Valid accept/decline updates both rows correctly.
+4. test_resolve_alert.py [NEW]:
+   - resolve_alert fires exactly once whether triggered by last response or by timeout; 
+     second trigger is a safe no-op.
+================================================================================
