@@ -31,12 +31,13 @@ from typing import Literal
 
 from langgraph.graph import END, START, StateGraph
 
+from haemologix_agentic.agents.collect_donor_responses import collect_donor_responses_node
 from haemologix_agentic.agents.coordinator_agent import coordinator_agent_node
 from haemologix_agentic.agents.donor_agent import donor_agent_node
 from haemologix_agentic.agents.finalize import finalize_node
 from haemologix_agentic.agents.hospital_agent import hospital_agent_node
 from haemologix_agentic.agents.inventory_agent import inventory_agent_node
-from haemologix_agentic.agents.simulate_donor_responses import simulate_donor_responses_node
+from haemologix_agentic.agents.verification_agent import verification_agent_node
 from haemologix_agentic.agents.state import GraphState
 
 
@@ -56,14 +57,16 @@ def build_graph():
     graph = StateGraph(GraphState)
 
     graph.add_node("hospital_agent", hospital_agent_node)
+    graph.add_node("verification_agent", verification_agent_node)
     graph.add_node("donor_agent", donor_agent_node)
-    graph.add_node("simulate_donor_responses", simulate_donor_responses_node)
+    graph.add_node("simulate_donor_responses", collect_donor_responses_node)
     graph.add_node("coordinator_agent", coordinator_agent_node)
     graph.add_node("inventory_agent", inventory_agent_node)
     graph.add_node("finalize", finalize_node)
 
     graph.add_edge(START, "hospital_agent")
-    graph.add_edge("hospital_agent", "donor_agent")
+    graph.add_edge("hospital_agent", "verification_agent")
+    graph.add_edge("verification_agent", "donor_agent")
     graph.add_conditional_edges("donor_agent", _route_after_donor)
     graph.add_edge("simulate_donor_responses", "coordinator_agent")
     graph.add_conditional_edges("coordinator_agent", _route_after_coordinator)

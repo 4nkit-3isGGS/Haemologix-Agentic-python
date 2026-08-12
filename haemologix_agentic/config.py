@@ -17,6 +17,7 @@ class Settings:
     llm_timeout_seconds: float = float(os.environ.get("LLM_TIMEOUT_SECONDS", "10"))
     llm_confidence_threshold: float = float(os.environ.get("LLM_CONFIDENCE_THRESHOLD", "0.5"))
     coordinator_timeout_seconds: float = float(os.environ.get("COORDINATOR_TIMEOUT_SECONDS", "30"))
+    secret_key: str = os.environ.get("SECRET_KEY", "haemologix-secret-key-change-in-prod")
     demo_email_domain: str = "demo.haemologix.test"
     demo_name_prefix: str = "DEMO_"
 

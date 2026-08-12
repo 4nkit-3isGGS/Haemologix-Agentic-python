@@ -17,8 +17,6 @@ from haemologix_agentic.db.models import AgentDecision
 from haemologix_agentic.db.session import get_session
 from haemologix_agentic.graph import compiled_graph
 
-pytestmark = pytest.mark.skipif(not settings.database_url, reason="DATABASE_URL not configured")
-
 
 @pytest.fixture()
 def seeded():
