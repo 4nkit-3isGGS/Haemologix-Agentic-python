@@ -33,6 +33,9 @@ class GraphState(TypedDict, total=False):
     search_radius_km: float
     hospital_event_id: str
 
+    # verification_agent output
+    verified_donor_ids: list[str]
+
     # donor_agent output
     eligible_donors: list[DonorCandidate]
     ranked_donors: list[DonorCandidate]

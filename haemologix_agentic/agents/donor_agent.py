@@ -48,6 +48,9 @@ def _find_eligible_candidates(session, state: GraphState) -> list[DonorCandidate
         Donor.bloodGroup.in_(compatible_types),
         Donor.isAvailable.is_(True),
     )
+    verified_ids = state.get("verified_donor_ids")
+    if verified_ids is not None:
+        stmt = stmt.where(Donor.id.in_(verified_ids))
     rows = session.execute(stmt).all()
 
     now = dt.datetime.utcnow()
